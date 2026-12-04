@@ -1,11 +1,22 @@
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import axiosInstance from "../../api/axiosInstance.js";
 
 export default function Home() {
+  const [apiStatus, setApiStatus] = useState("checking...");
+
+  useEffect(() => {
+    axiosInstance
+      .get("/health")
+      .then((res) => setApiStatus(res.data?.status || "ok"))
+      .catch(() => setApiStatus("disconnected"));
+  }, []);
+
   return (
-    <section className="mx-auto max-w-6xl px-6 py-20">
-      <p className="mb-3 text-sm uppercase tracking-[0.2em] text-stone-600">Made to be treasured</p>
-      <h1 className="max-w-2xl text-5xl font-semibold leading-tight">Handmade jewelry for your everyday story.</h1>
-      <Link className="mt-8 inline-block rounded-full bg-stone-900 px-6 py-3 text-white" to="/collections">Explore collections</Link>
+    <section className="max-w-5xl mx-auto px-4 py-12">
+      <h1 className="text-3xl font-semibold tracking-tight">Alora Handcrafted Jewelry</h1>
+      <p className="mt-2 text-sm text-gray-600">
+        Backend API Status: <span className="font-medium text-black">{apiStatus}</span>
+      </p>
     </section>
   );
 }
