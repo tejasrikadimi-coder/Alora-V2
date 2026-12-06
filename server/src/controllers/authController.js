@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "../config/db.js";
+import { OAuth2Client } from "google-auth-library";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import {
@@ -199,5 +200,107 @@ export const getCurrentUser = asyncHandler(async (req, res) => {
     success: true,
     message: "Current user fetched",
     data: { user },
+  });
+});
+export const googleAuth = asyncHandler(async (req, res) => {
+  const idToken = req.body?.idToken || req.body?.credential;
+
+  if (!idToken) {
+    throw new ApiError(400, "Google ID token is required.");
+  }
+
+  const googleClientId = process.env.GOOGLE_CLIENT_ID;
+  if (!googleClientId) {
+    throw new ApiError(500, "Google OAuth is not configured on the server.");
+  }
+
+  const client = new OAuth2Client(googleClientId);
+
+  let ticket;
+  try {
+    ticket = await client.verifyIdToken({
+      idToken,
+      audience: googleClientId,
+    });
+  } catch {
+    throw new ApiError(401, "Invalid or expired Google ID token.");
+  }
+
+  const googlePayload = ticket.getPayload();
+  if (!googlePayload?.email || !googlePayload?.sub) {
+    throw new ApiError(401, "Unable to verify Google account details.");
+  }
+
+  if (googlePayload.email_verified !== true) {
+    throw new ApiError(401, "Google account email is not verified.");
+  }
+
+  const email = googlePayload.email.trim().toLowerCase();
+  const googleId = googlePayload.sub;
+  const name = googlePayload.name?.trim() || email.split("@")[0];
+
+  const userSelect = {
+    id: true,
+    name: true,
+    email: true,
+    googleId: true,
+    role: true,
+    createdAt: true,
+  };
+
+  let userRecord = await prisma.user.findUnique({
+    where: { googleId },
+    select: userSelect,
+  });
+
+  if (!userRecord) {
+    const existingByEmail = await prisma.user.findUnique({
+      where: { email },
+      select: userSelect,
+    });
+
+    if (existingByEmail) {
+      if (existingByEmail.googleId && existingByEmail.googleId !== googleId) {
+        throw new ApiError(409, "This email is already linked to a different Google account.");
+      }
+
+      userRecord = await prisma.user.update({
+        where: { id: existingByEmail.id },
+        data: { googleId },
+        select: userSelect,
+      });
+    } else {
+      userRecord = await prisma.user.create({
+        data: {
+          name,
+          email,
+          googleId,
+        },
+        select: userSelect,
+      });
+    }
+  }
+
+  const user = {
+    id: userRecord.id,
+    name: userRecord.name,
+    email: userRecord.email,
+    role: userRecord.role,
+    createdAt: userRecord.createdAt,
+  };
+
+  const payload = buildTokenPayload(user);
+  const accessToken = signAccessToken(payload);
+  const refreshToken = signRefreshToken(payload);
+
+  res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions);
+
+  res.status(200).json({
+    success: true,
+    message: "Logged in with Google successfully",
+    data: {
+      user,
+      accessToken,
+    },
   });
 });

@@ -3,13 +3,8 @@ generator client {
 }
 
 datasource db {
- feat/dev1-auth-jwt
   provider  = "postgresql"
   url       = env("DATABASE_URL")
-
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
-develop
   directUrl = env("DIRECT_URL")
 }
 
@@ -28,18 +23,55 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CARD
+  NETBANKING
+  UPI
+  WALLET
+  COD
+}
+
 model User {
   id            String         @id @default(cuid())
   name          String
   email         String         @unique
-  passwordHash  String
+  passwordHash  String?
+  googleId      String?        @unique
   role          UserRole       @default(CUSTOMER)
   orders        Order[]
+  addresses     Address[]
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   cartItems     CartItem[]
   wishlistItems WishlistItem[]
   reviews       Review[]
+}
+
+model Address {
+  id        String   @id @default(uuid())
+  userId    String
+  label     String   @default("Home")
+  fullName  String
+  phone     String
+  line1     String
+  line2     String?
+  city      String
+  state     String
+  pincode   String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model Product {
@@ -103,30 +135,9 @@ model OrderItem {
   @@index([orderId])
 }
 
-enum PaymentStatus {
-  PENDING
-  PAID
-  FAILED
-  REFUNDED
-}
-
-enum PaymentMethod {
-  CARD
-  NETBANKING
-  UPI
-  WALLET
-  COD
-}
-
 model CartItem {
   id        String   @id @default(uuid())
   userId    String
- feat/dev1-auth-jwt
-  productId String
-  quantity  Int      @default(1)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
   productId String
   quantity  Int      @default(1)
   createdAt DateTime @default(now())
@@ -138,21 +149,6 @@ model CartItem {
   @@unique([userId, productId])
   @@index([userId])
 }
-
-model WishlistItem {
-  id        String   @id @default(uuid())
-  userId    String
-  productId String
-  createdAt DateTime @default(now())
-develop
-
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, productId])
-  @@index([userId])
-}
- feat/dev1-auth-jwt
 
 model WishlistItem {
   id        String   @id @default(uuid())
@@ -201,40 +197,3 @@ model Review {
   @@unique([userId, productId])
   @@index([productId])
 }
-
-
-model Payment {
-  id              String        @id @default(uuid())
-  orderId         String        @unique
-  provider        String        @default("RAZORPAY")
-  method          PaymentMethod @default(UPI)
-  status          PaymentStatus @default(PENDING)
-  amount          Decimal       @db.Decimal(10, 2)
-  currency        String        @default("INR")
-  transactionId   String?       @unique
-  providerOrderId String?
-  paidAt          DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
-
-  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
-}
-
-model Review {
-  id                 String   @id @default(uuid())
-  userId             String
-  productId          String
-  rating             Int
-  title              String?
-  comment            String?
-  isVerifiedPurchase Boolean  @default(false)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
-
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, productId])
-  @@index([productId])
-}
- develop
