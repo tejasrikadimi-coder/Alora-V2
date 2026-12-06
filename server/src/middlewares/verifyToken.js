@@ -1,17 +1,22 @@
 import ApiError from "../utils/ApiError.js";
-import { verifyToken } from "../utils/jwt.js";
+import { verifyAccessToken } from "../utils/jwt.js";
 
-export default function verifyRequestToken(req, _res, next) {
+export default function verifyToken(req, _res, next) {
   const authorization = req.get("authorization");
-  const token = req.cookies?.token || (authorization?.startsWith("Bearer ") ? authorization.slice(7) : null);
-  if (!token) return next(new ApiError(401, "Authentication required."));
+  const token = authorization?.startsWith("Bearer ")
+    ? authorization.slice(7).trim()
+    : null;
+
+  if (!token) {
+    return next(new ApiError(401, "Access token required."));
+  }
 
   try {
-    req.user = verifyToken(token);
+    req.user = verifyAccessToken(token);
     return next();
   } catch (error) {
     if (error.name === "TokenExpiredError" || error.name === "JsonWebTokenError") {
-      return next(new ApiError(401, "Invalid or expired token."));
+      return next(new ApiError(401, "Invalid or expired access token."));
     }
     return next(error);
   }
