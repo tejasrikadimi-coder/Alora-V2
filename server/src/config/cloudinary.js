@@ -1,15 +1,24 @@
 import { v2 as cloudinary } from "cloudinary";
 
-const credentials = {
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-};
+let configured = false;
 
-export const isCloudinaryConfigured = Object.values(credentials).every(Boolean);
+export function ensureCloudinaryConfigured() {
+  const credentials = {
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+    api_key: process.env.CLOUDINARY_API_KEY?.trim(),
+    api_secret: process.env.CLOUDINARY_API_SECRET?.trim(),
+  };
 
-if (isCloudinaryConfigured) {
-  cloudinary.config(credentials);
+  if (!Object.values(credentials).every(Boolean)) {
+    return false;
+  }
+
+  if (!configured) {
+    cloudinary.config(credentials);
+    configured = true;
+  }
+
+  return true;
 }
 
 export function extractCloudinaryPublicId(imageUrl) {
@@ -40,6 +49,8 @@ export function extractCloudinaryPublicId(imageUrl) {
 }
 
 export function uploadImageBuffer(buffer, folder = "alora/products") {
+  ensureCloudinaryConfigured();
+
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
@@ -48,7 +59,7 @@ export function uploadImageBuffer(buffer, folder = "alora/products") {
         transformation: [{ width: 1200, crop: "limit" }, { quality: "auto", fetch_format: "auto" }],
       },
       (error, result) => {
-        if (error) return reject(error);
+        if (error) return reject(new Error(error.message || "Cloudinary upload failed."));
         return resolve(result);
       }
     );
@@ -58,7 +69,7 @@ export function uploadImageBuffer(buffer, folder = "alora/products") {
 }
 
 export async function deleteImageByUrl(imageUrl) {
-  if (!isCloudinaryConfigured) return;
+  if (!ensureCloudinaryConfigured()) return;
   const publicId = extractCloudinaryPublicId(imageUrl);
   if (!publicId) return;
 

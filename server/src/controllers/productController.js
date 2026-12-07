@@ -3,7 +3,7 @@ import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import {
   deleteImageByUrl,
-  isCloudinaryConfigured,
+  ensureCloudinaryConfigured,
   uploadImageBuffer,
 } from "../config/cloudinary.js";
 function extractCategory(description) {
@@ -295,7 +295,7 @@ export const createProduct = asyncHandler(async (req, res) => {
   let uploadedImageUrl = imageUrl?.trim() || null;
 
   if (req.file) {
-    if (!isCloudinaryConfigured) {
+    if (!ensureCloudinaryConfigured()) {
       throw new ApiError(500, "Cloudinary is not configured on the server.");
     }
     const uploadResult = await uploadImageBuffer(req.file.buffer);
@@ -373,7 +373,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
   let newlyUploadedUrl = null;
 
   if (req.file) {
-    if (!isCloudinaryConfigured) {
+    if (!ensureCloudinaryConfigured()) {
       throw new ApiError(500, "Cloudinary is not configured on the server.");
     }
     const uploadResult = await uploadImageBuffer(req.file.buffer);
