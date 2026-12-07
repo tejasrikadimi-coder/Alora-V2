@@ -1,20 +1,15 @@
 import { v2 as cloudinary } from "cloudinary";
 
-function getCloudinaryCredentials() {
-  return {
-    cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
-    api_key: process.env.CLOUDINARY_API_KEY?.trim(),
-    api_secret: process.env.CLOUDINARY_API_SECRET?.trim(),
-  };
-}
+const credentials = {
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+};
 
-export function isCloudinaryConfigured() {
-  const credentials = getCloudinaryCredentials();
-  const configured = Object.values(credentials).every(Boolean);
-  if (configured) {
-    cloudinary.config(credentials);
-  }
-  return configured;
+export const isCloudinaryConfigured = Object.values(credentials).every(Boolean);
+
+if (isCloudinaryConfigured) {
+  cloudinary.config(credentials);
 }
 
 export function extractCloudinaryPublicId(imageUrl) {
@@ -25,16 +20,26 @@ export function extractCloudinaryPublicId(imageUrl) {
   const afterUpload = imageUrl.split("/upload/")[1];
   if (!afterUpload) return null;
 
-  // Remove optional version segment (e.g., v1733580000/) and file extension
-  const withoutVersion = afterUpload.replace(/^v\d+\//, "");
-  return withoutVersion.replace(/\.[^/.]+$/, "");
+  const segments = afterUpload.split("/").filter(Boolean);
+
+  // Drop leading transformation segments (e.g., "w_1200,c_limit" or "q_auto")
+  while (
+    segments.length > 1 &&
+    (segments[0].includes(",") || /^[a-z]{1,3}_/.test(segments[0]))
+  ) {
+    segments.shift();
+  }
+
+  // Drop optional version segment (e.g., "v1733580000")
+  if (segments.length > 1 && /^v\d+$/.test(segments[0])) {
+    segments.shift();
+  }
+
+  const publicIdWithExt = segments.join("/");
+  return publicIdWithExt ? publicIdWithExt.replace(/\.[^/.]+$/, "") : null;
 }
 
 export function uploadImageBuffer(buffer, folder = "alora/products") {
-  if (!isCloudinaryConfigured()) {
-    return Promise.reject(new Error("Cloudinary is not configured on the server."));
-  }
-
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
@@ -43,9 +48,7 @@ export function uploadImageBuffer(buffer, folder = "alora/products") {
         transformation: [{ width: 1200, crop: "limit" }, { quality: "auto", fetch_format: "auto" }],
       },
       (error, result) => {
-        if (error) {
-          return reject(new Error(error.message || "Cloudinary upload failed."));
-        }
+        if (error) return reject(error);
         return resolve(result);
       }
     );
@@ -55,12 +58,15 @@ export function uploadImageBuffer(buffer, folder = "alora/products") {
 }
 
 export async function deleteImageByUrl(imageUrl) {
-  if (!isCloudinaryConfigured()) return;
+  if (!isCloudinaryConfigured) return;
   const publicId = extractCloudinaryPublicId(imageUrl);
   if (!publicId) return;
 
   try {
-    await cloudinary.uploader.destroy(publicId, { resource_type: "image" });
+    const result = await cloudinary.uploader.destroy(publicId, { resource_type: "image" });
+    if (result?.result && result.result !== "ok" && result.result !== "not found") {
+      console.warn(`Cloudinary cleanup returned "${result.result}" for ${publicId}`);
+    }
   } catch (error) {
     console.error("Cloudinary cleanup failed:", error.message);
   }
