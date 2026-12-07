@@ -31,12 +31,7 @@
     "nodemon": "^3.1.14",
     "prisma": "^6.19.3"
   },
-feat/dev1-auth-jwt
   "prisma": {
     "seed": "node prisma/seed.js"
   }
-  "prisma" : {
-  "seed": "node prisma/seed.js"
-}
- develop
 }
