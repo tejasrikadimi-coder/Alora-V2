@@ -35,6 +35,7 @@ model User {
   cartItems     CartItem[]
   wishlistItems WishlistItem[]
   reviews       Review[]
+  inquiries     Inquiry[]
 }
 
 model Product {
@@ -174,4 +175,21 @@ model Review {
 
   @@unique([userId, productId])
   @@index([productId])
+}
+model Inquiry {
+  id                String   @id @default(uuid())
+  userId            String?
+  user              User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  name              String
+  email             String
+  phone             String?
+  jewelryType       String?
+  metalType         String?
+  budget            String?
+  occasion          String?
+  description       String
+  referenceImageUrl String?
+  status            String   @default("PENDING")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 }

@@ -2,7 +2,7 @@ import { prisma } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { notImplemented } from "./controllerHelpers.js";
-
+import { z } from "zod";
 function extractCategory(description) {
   if (!description) return "Handcrafted Jewelry";
   const match = description.match(/^Category:\s*([^|]+)\|/i);
@@ -166,7 +166,93 @@ export const listProducts = asyncHandler(async (req, res) => {
   });
 });
 
+const createReviewSchema = z.object({
+  rating: z.coerce.number().int().min(1, "Rating must be at least 1").max(5, "Rating cannot exceed 5"),
+  comment: z.string().trim().min(3, "Comment must be at least 3 characters").max(1000).optional(),
+});
 
+export const createProductReview = async (req, res, next) => {
+  try {
+    const productId = req.params.id?.trim();
+    if (!productId) {
+      throw new ApiError(400, "Product ID is required.");
+    }
+
+    const parsed = createReviewSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const message = parsed.error.issues.map((issue) => issue.message).join(", ");
+      throw new ApiError(400, message);
+    }
+
+    // 1. Ensure product exists
+    const product = await prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true, name: true },
+    });
+
+    if (!product) {
+      throw new ApiError(404, "Product not found.");
+    }
+
+    // 2. Verify user has a DELIVERED order containing this product
+    const deliveredPurchase = await prisma.orderItem.findFirst({
+      where: {
+        productId,
+        order: {
+          userId: req.user.id,
+          status: "DELIVERED",
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!deliveredPurchase) {
+      throw new ApiError(
+        403,
+        "Only verified buyers with a delivered order for this product can leave a review."
+      );
+    }
+
+    // 3. Prevent duplicate review by the same user on the same product
+    const existingReview = await prisma.review.findFirst({
+      where: {
+        productId,
+        userId: req.user.id,
+      },
+      select: { id: true },
+    });
+
+    if (existingReview) {
+      throw new ApiError(409, "You have already submitted a review for this product.");
+    }
+
+    // 4. Create the review (adjust `comment` if your schema uses a different field name)
+    const review = await prisma.review.create({
+      data: {
+        productId,
+        userId: req.user.id,
+        rating: parsed.data.rating,
+        comment: parsed.data.comment ?? null,
+      },
+      include: {
+        user: {
+          select: { id: true, name: true },
+        },
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Review submitted successfully.",
+      data: { review },
+    });
+  } catch (error) {
+    if (error?.code === "P2002") {
+      return next(new ApiError(409, "You have already submitted a review for this product."));
+    }
+    return next(error);
+  }
+};
 export const getProductBySlug = asyncHandler(async (req, res) => {
   const slug = req.params.slug?.trim();
   if (!slug) {
