@@ -1,14 +1,53 @@
 import { prisma } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
-import { notImplemented } from "./controllerHelpers.js";
-
+import {
+  deleteImageByUrl,
+  ensureCloudinaryConfigured,
+  uploadImageBuffer,
+} from "../config/cloudinary.js";
 function extractCategory(description) {
   if (!description) return "Handcrafted Jewelry";
   const match = description.match(/^Category:\s*([^|]+)\|/i);
   return match ? match[1].trim() : "Handcrafted Jewelry";
 }
+function buildProductDescription(category, description) {
+  const rawDesc = description?.trim() || "";
+  // Strip any existing "Category: ... |" prefix so category updates replace it cleanly
+  const cleanDesc = rawDesc.replace(/^Category:\s*[^|]+\|\s*/i, "").trim();
+  const cleanCategory = category?.trim();
 
+  if (!cleanCategory) return cleanDesc || null;
+  return cleanDesc
+    ? `Category: ${cleanCategory} | ${cleanDesc}`
+    : `Category: ${cleanCategory} | Handcrafted Alora piece`;
+}
+
+async function generateUniqueSlug(name, excludeProductId = null) {
+  const baseSlug =
+    name
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "product";
+
+  let candidate = baseSlug;
+  let counter = 1;
+
+  while (true) {
+    const existing = await prisma.product.findUnique({
+      where: { slug: candidate },
+      select: { id: true },
+    });
+
+    if (!existing || existing.id === excludeProductId) {
+      return candidate;
+    }
+
+    counter += 1;
+    candidate = `${baseSlug}-${counter}`;
+  }
+}
 function formatProduct(product) {
   const reviews = Array.isArray(product.reviews) ? product.reviews : [];
   const reviewCount = reviews.length;
@@ -248,6 +287,183 @@ export const getProductBySlug = asyncHandler(async (req, res) => {
 });
 
 export const getProduct = getProductBySlug;
-export const createProduct = notImplemented("Product creation");
-export const updateProduct = notImplemented("Product updates");
-export const deleteProduct = notImplemented("Product deletion");
+export const createProduct = asyncHandler(async (req, res) => {
+  const { name, category, description, price, stock, imageUrl, isActive } = req.body;
+
+  // Generate slug before uploading media so failed DB lookups don't orphan files
+  let slug = await generateUniqueSlug(name);
+  let uploadedImageUrl = imageUrl?.trim() || null;
+
+  if (req.file) {
+    if (!ensureCloudinaryConfigured()) {
+      throw new ApiError(500, "Cloudinary is not configured on the server.");
+    }
+    const uploadResult = await uploadImageBuffer(req.file.buffer);
+    uploadedImageUrl = uploadResult.secure_url;
+  }
+
+  try {
+    let product;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        product = await prisma.product.create({
+          data: {
+            name,
+            slug,
+            description: buildProductDescription(category, description),
+            price,
+            stock: stock ?? 0,
+            imageUrl: uploadedImageUrl,
+            isActive: isActive ?? true,
+          },
+          include: {
+            reviews: { select: { rating: true } },
+          },
+        });
+        break;
+      } catch (err) {
+        if (err?.code === "P2002" && attempt < 2) {
+          slug = await generateUniqueSlug(`${name}-${Date.now().toString().slice(-4)}`);
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    res.status(201).json({
+      success: true,
+      message: "Product created successfully",
+      data: {
+        product: formatProduct(product),
+      },
+    });
+  } catch (error) {
+    if (req.file && uploadedImageUrl) {
+      await deleteImageByUrl(uploadedImageUrl);
+    }
+    throw error;
+  }
+});
+
+export const updateProduct = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  const existing = await prisma.product.findUnique({ where: { id } });
+  if (!existing) {
+    throw new ApiError(404, "Product not found.");
+  }
+
+  const { name, category, description, price, stock, imageUrl, isActive } = req.body;
+
+  // Prepare slug and description before uploading so failed lookups don't orphan images
+  let nextSlug =
+    name && name !== existing.name
+      ? await generateUniqueSlug(name, existing.id)
+      : existing.slug;
+
+  const nextDescription =
+    category !== undefined || description !== undefined
+      ? buildProductDescription(
+          category !== undefined ? category : extractCategory(existing.description),
+          description !== undefined ? description : existing.description
+        )
+      : existing.description;
+
+  let nextImageUrl = existing.imageUrl;
+  let newlyUploadedUrl = null;
+
+  if (req.file) {
+    if (!ensureCloudinaryConfigured()) {
+      throw new ApiError(500, "Cloudinary is not configured on the server.");
+    }
+    const uploadResult = await uploadImageBuffer(req.file.buffer);
+    newlyUploadedUrl = uploadResult.secure_url;
+    nextImageUrl = newlyUploadedUrl;
+  } else if (imageUrl !== undefined) {
+    nextImageUrl = imageUrl ? imageUrl.trim() : null;
+  }
+
+  try {
+    let updated;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        updated = await prisma.product.update({
+          where: { id },
+          data: {
+            ...(name !== undefined && { name, slug: nextSlug }),
+            ...(nextDescription !== existing.description && { description: nextDescription }),
+            ...(price !== undefined && { price }),
+            ...(stock !== undefined && { stock }),
+            ...(nextImageUrl !== existing.imageUrl && { imageUrl: nextImageUrl }),
+            ...(isActive !== undefined && { isActive }),
+          },
+          include: {
+            reviews: { select: { rating: true } },
+          },
+        });
+        break;
+      } catch (err) {
+        if (err?.code === "P2002" && name !== undefined && attempt < 2) {
+          nextSlug = await generateUniqueSlug(
+            `${name}-${Date.now().toString().slice(-4)}`,
+            existing.id
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    // Clean up replaced Cloudinary image only after DB update succeeds
+    if (existing.imageUrl && existing.imageUrl !== nextImageUrl) {
+      await deleteImageByUrl(existing.imageUrl);
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Product updated successfully",
+      data: {
+        product: formatProduct(updated),
+      },
+    });
+  } catch (error) {
+    if (newlyUploadedUrl) {
+      await deleteImageByUrl(newlyUploadedUrl);
+    }
+    throw error;
+  }
+});
+
+export const deleteProduct = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  const existing = await prisma.product.findUnique({
+    where: { id },
+    include: {
+      _count: { select: { orderItems: true } },
+    },
+  });
+
+  if (!existing) {
+    throw new ApiError(404, "Product not found.");
+  }
+
+  if (existing._count.orderItems > 0) {
+    throw new ApiError(
+      409,
+      "Cannot delete a product that appears in existing orders. Set isActive to false to archive it instead."
+    );
+  }
+
+  await prisma.product.delete({ where: { id } });
+
+  if (existing.imageUrl) {
+    await deleteImageByUrl(existing.imageUrl);
+  }
+
+  res.status(200).json({
+    success: true,
+    message: "Product deleted successfully",
+    data: null,
+  });
+});
