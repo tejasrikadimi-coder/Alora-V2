@@ -11,7 +11,7 @@ import paymentRoutes from "./routes/paymentRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
 import wishlistRoutes from "./routes/wishlistRoutes.js";
 import errorHandler from "./middlewares/errorHandler.js";
-
+import inquiryRoutes from "./routes/inquiryRoutes.js";
 const app = express();
 
 app.use(helmet());
@@ -33,5 +33,5 @@ app.use("/api/payments", paymentRoutes);
 app.use("/api/admin", adminRoutes);
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorHandler);
-
+app.use("/api/inquiries", inquiryRoutes);
 export default app;

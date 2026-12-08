@@ -1,7 +1,8 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import { z } from "zod";
 import {
   createProduct,
+  createProductReview,
   deleteProduct,
   getProductBySlug,
   listProducts,
@@ -35,6 +36,9 @@ const updateProductSchema = createProductSchema.partial();
 // Public catalog routes (Phase 2.3)
 router.get("/", listProducts);
 router.get("/:slug", getProductBySlug);
+
+// Authenticated Verified Buyer Review (Phase 2.6)
+router.post("/:id/reviews", verifyToken, createProductReview);
 
 // Admin-protected product & media routes (Phase 2.4)
 router.post(

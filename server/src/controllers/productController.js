@@ -1,3 +1,4 @@
+﻿import { z } from "zod";
 import { prisma } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
@@ -6,14 +7,15 @@ import {
   ensureCloudinaryConfigured,
   uploadImageBuffer,
 } from "../config/cloudinary.js";
+
 function extractCategory(description) {
   if (!description) return "Handcrafted Jewelry";
   const match = description.match(/^Category:\s*([^|]+)\|/i);
   return match ? match[1].trim() : "Handcrafted Jewelry";
 }
+
 function buildProductDescription(category, description) {
   const rawDesc = description?.trim() || "";
-  // Strip any existing "Category: ... |" prefix so category updates replace it cleanly
   const cleanDesc = rawDesc.replace(/^Category:\s*[^|]+\|\s*/i, "").trim();
   const cleanCategory = category?.trim();
 
@@ -48,6 +50,7 @@ async function generateUniqueSlug(name, excludeProductId = null) {
     candidate = `${baseSlug}-${counter}`;
   }
 }
+
 function formatProduct(product) {
   const reviews = Array.isArray(product.reviews) ? product.reviews : [];
   const reviewCount = reviews.length;
@@ -205,6 +208,89 @@ export const listProducts = asyncHandler(async (req, res) => {
   });
 });
 
+const createReviewSchema = z.object({
+  rating: z.coerce.number().int().min(1, "Rating must be at least 1").max(5, "Rating cannot exceed 5"),
+  comment: z.string().trim().min(3, "Comment must be at least 3 characters").max(1000).optional(),
+});
+
+export const createProductReview = async (req, res, next) => {
+  try {
+    const productId = req.params.id?.trim();
+    if (!productId) {
+      throw new ApiError(400, "Product ID is required.");
+    }
+
+    const parsed = createReviewSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const message = parsed.error.issues.map((issue) => issue.message).join(", ");
+      throw new ApiError(400, message);
+    }
+
+    const product = await prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true, name: true },
+    });
+
+    if (!product) {
+      throw new ApiError(404, "Product not found.");
+    }
+
+    const deliveredPurchase = await prisma.orderItem.findFirst({
+      where: {
+        productId,
+        order: {
+          userId: req.user.id,
+          status: "DELIVERED",
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!deliveredPurchase) {
+      throw new ApiError(
+        403,
+        "Only verified buyers with a delivered order for this product can leave a review."
+      );
+    }
+
+    const existingReview = await prisma.review.findFirst({
+      where: {
+        productId,
+        userId: req.user.id,
+      },
+      select: { id: true },
+    });
+
+    if (existingReview) {
+      throw new ApiError(409, "You have already submitted a review for this product.");
+    }
+
+    const review = await prisma.review.create({
+      data: {
+        productId,
+        userId: req.user.id,
+        rating: parsed.data.rating,
+        comment: parsed.data.comment ?? null,
+      },
+      include: {
+        user: {
+          select: { id: true, name: true },
+        },
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Review submitted successfully.",
+      data: { review },
+    });
+  } catch (error) {
+    if (error?.code === "P2002") {
+      return next(new ApiError(409, "You have already submitted a review for this product."));
+    }
+    return next(error);
+  }
+};
 
 export const getProductBySlug = asyncHandler(async (req, res) => {
   const slug = req.params.slug?.trim();
@@ -287,10 +373,10 @@ export const getProductBySlug = asyncHandler(async (req, res) => {
 });
 
 export const getProduct = getProductBySlug;
+
 export const createProduct = asyncHandler(async (req, res) => {
   const { name, category, description, price, stock, imageUrl, isActive } = req.body;
 
-  // Generate slug before uploading media so failed DB lookups don't orphan files
   let slug = await generateUniqueSlug(name);
   let uploadedImageUrl = imageUrl?.trim() || null;
 
@@ -355,7 +441,6 @@ export const updateProduct = asyncHandler(async (req, res) => {
 
   const { name, category, description, price, stock, imageUrl, isActive } = req.body;
 
-  // Prepare slug and description before uploading so failed lookups don't orphan images
   let nextSlug =
     name && name !== existing.name
       ? await generateUniqueSlug(name, existing.id)
@@ -414,7 +499,6 @@ export const updateProduct = asyncHandler(async (req, res) => {
       }
     }
 
-    // Clean up replaced Cloudinary image only after DB update succeeds
     if (existing.imageUrl && existing.imageUrl !== nextImageUrl) {
       await deleteImageByUrl(existing.imageUrl);
     }
