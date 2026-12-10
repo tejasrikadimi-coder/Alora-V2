@@ -1,10 +1,22 @@
 import Razorpay from "razorpay";
+import ApiError from "../utils/ApiError.js";
 
-export function createRazorpayClient() {
-  const key_id = process.env.RAZORPAY_KEY_ID;
-  const key_secret = process.env.RAZORPAY_KEY_SECRET;
-  if (!key_id || !key_secret) {
-    throw new Error("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be configured.");
+let razorpayInstance = null;
+
+export function getRazorpayClient() {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+
+  if (!keyId || !keySecret) {
+    throw new ApiError(500, "Razorpay credentials are not configured on the server.");
   }
-  return new Razorpay({ key_id, key_secret });
+
+  if (!razorpayInstance) {
+    razorpayInstance = new Razorpay({
+      key_id: keyId,
+      key_secret: keySecret,
+    });
+  }
+
+  return razorpayInstance;
 }

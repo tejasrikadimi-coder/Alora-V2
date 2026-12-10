@@ -1,4 +1,440 @@
-import { notImplemented } from "./controllerHelpers.js";
+﻿import crypto from "node:crypto";
+import { z } from "zod";
+import { prisma } from "../config/db.js";
+import { getRazorpayClient } from "../config/razorpay.js";
+import ApiError from "../utils/ApiError.js";
+import asyncHandler from "../utils/asyncHandler.js";
 
-export const createPaymentOrder = notImplemented("Payment order creation");
-export const verifyPayment = notImplemented("Payment verification");
+const FREE_SHIPPING_THRESHOLD = 999;
+const STANDARD_SHIPPING_FEE = 99;
+const ORDER_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateOrderNumber() {
+  const bytes = crypto.randomBytes(4);
+  let suffix = "";
+  for (let i = 0; i < 4; i += 1) {
+    suffix += ORDER_CODE_CHARS[bytes[i] % ORDER_CODE_CHARS.length];
+  }
+  return `ALR-${suffix}`;
+}
+
+function extractShippingDetails(body) {
+  const addr = body.shippingAddress || body;
+
+  const shippingName = (body.shippingName ?? addr.fullName ?? addr.name ?? "").trim();
+  const shippingPhone = (body.shippingPhone ?? addr.phone ?? "").trim();
+  const shippingLine1 = (
+    body.shippingLine1 ??
+    addr.addressLine1 ??
+    addr.line1 ??
+    addr.address ??
+    ""
+  ).trim();
+  const shippingLine2 = (
+    body.shippingLine2 ??
+    addr.addressLine2 ??
+    addr.line2 ??
+    ""
+  ).trim();
+  const shippingCity = (body.shippingCity ?? addr.city ?? "").trim();
+  const shippingState = (body.shippingState ?? addr.state ?? "").trim();
+  const shippingPincode = String(
+    body.shippingPincode ?? addr.pincode ?? addr.postalCode ?? ""
+  ).trim();
+  const notes = (body.notes ?? "").trim();
+
+  if (
+    !shippingName ||
+    !shippingPhone ||
+    !shippingLine1 ||
+    !shippingCity ||
+    !shippingState ||
+    !shippingPincode
+  ) {
+    throw new ApiError(
+      400,
+      "Either orderId or all shipping fields (name, phone, address line 1, city, state, pincode) are required."
+    );
+  }
+
+  if (!/^\d{6}$/.test(shippingPincode)) {
+    throw new ApiError(400, "Shipping pincode must be a valid 6-digit number.");
+  }
+
+  return {
+    shippingName,
+    shippingPhone,
+    shippingLine1,
+    shippingLine2: shippingLine2 || null,
+    shippingCity,
+    shippingState,
+    shippingPincode,
+    notes: notes || null,
+  };
+}
+
+function mapPaymentMethod(rawMethod) {
+  switch (String(rawMethod || "").toLowerCase()) {
+    case "card":
+      return "CARD";
+    case "netbanking":
+      return "NETBANKING";
+    case "wallet":
+      return "WALLET";
+    case "upi":
+    default:
+      return "UPI";
+  }
+}
+
+function verifyHmacSignature(razorpayOrderId, razorpayPaymentId, receivedSignature) {
+  const secret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!secret) {
+    throw new ApiError(500, "Razorpay secret key is not configured on the server.");
+  }
+
+  const payload = `${razorpayOrderId}|${razorpayPaymentId}`;
+  const expectedSignature = crypto
+    .createHmac("sha256", secret)
+    .update(payload)
+    .digest("hex");
+
+  const expectedBuf = Buffer.from(expectedSignature, "utf8");
+  const receivedBuf = Buffer.from(receivedSignature, "utf8");
+
+  if (expectedBuf.length !== receivedBuf.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(expectedBuf, receivedBuf);
+}
+
+const verifyPaymentSchema = z.object({
+  orderId: z.string().trim().min(1).optional(),
+  razorpay_order_id: z.string().trim().min(1, "razorpay_order_id is required."),
+  razorpay_payment_id: z.string().trim().min(1, "razorpay_payment_id is required."),
+  razorpay_signature: z.string().trim().min(1, "razorpay_signature is required."),
+  method: z.string().trim().optional(),
+});
+
+// POST /api/payments/razorpay/order
+export const createRazorpayOrder = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const requestedOrderId = req.body?.orderId?.trim();
+  let order = null;
+
+  if (requestedOrderId) {
+    order = await prisma.order.findUnique({
+      where: { id: requestedOrderId },
+      include: { payment: true },
+    });
+
+    if (!order) {
+      throw new ApiError(404, "Order not found.");
+    }
+
+    if (order.userId !== userId) {
+      throw new ApiError(403, "You are not authorized to pay for this order.");
+    }
+
+    if (order.payment?.status === "PAID" || order.status === "CANCELLED" || order.status === "DELIVERED") {
+      throw new ApiError(409, `Cannot initiate payment for an order with status ${order.status}.`);
+    }
+  } else {
+    const shipping = extractShippingDetails(req.body || {});
+
+    const cartItems = await prisma.cartItem.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      include: {
+        product: {
+          select: {
+            id: true,
+            name: true,
+            price: true,
+            stock: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+
+    if (cartItems.length === 0) {
+      throw new ApiError(400, "Cannot initiate payment with an empty cart.");
+    }
+
+    let subtotal = 0;
+    const orderItemsData = [];
+
+    for (const item of cartItems) {
+      if (!item.product || !item.product.isActive) {
+        throw new ApiError(
+          400,
+          `Product "${item.product?.name || item.productId}" is no longer available.`
+        );
+      }
+      if (item.product.stock < item.quantity) {
+        throw new ApiError(
+          400,
+          `Insufficient stock for "${item.product.name}". Only ${item.product.stock} left.`
+        );
+      }
+
+      const unitPrice = Number(item.product.price);
+      const totalPrice = Number((unitPrice * item.quantity).toFixed(2));
+      subtotal += totalPrice;
+
+      orderItemsData.push({
+        productId: item.productId,
+        quantity: item.quantity,
+        unitPrice,
+        totalPrice,
+      });
+    }
+
+    subtotal = Number(subtotal.toFixed(2));
+    const shippingFee = subtotal > FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
+    const taxAmount = 0;
+    const totalAmount = Number((subtotal + shippingFee + taxAmount).toFixed(2));
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        order = await prisma.order.create({
+          data: {
+            orderNumber: generateOrderNumber(),
+            userId,
+            status: "PLACED",
+            subtotal,
+            shippingFee,
+            taxAmount,
+            totalAmount,
+            ...shipping,
+            items: {
+              create: orderItemsData,
+            },
+            payment: {
+              create: {
+                provider: "RAZORPAY",
+                method: "UPI",
+                status: "PENDING",
+                amount: totalAmount,
+                currency: "INR",
+              },
+            },
+          },
+          include: { payment: true },
+        });
+        break;
+      } catch (err) {
+        if (err?.code === "P2002" && attempt < 2) continue;
+        throw err;
+      }
+    }
+  }
+
+  const amountInPaise = Math.round(Number(order.totalAmount) * 100);
+  if (!Number.isFinite(amountInPaise) || amountInPaise < 100) {
+    throw new ApiError(400, "Order amount must be at least ₹1.00 to create a Razorpay order.");
+  }
+
+  const razorpay = getRazorpayClient();
+  let rpOrder;
+  try {
+    rpOrder = await razorpay.orders.create({
+      amount: amountInPaise,
+      currency: "INR",
+      receipt: order.orderNumber || `rcpt_${order.id.slice(0, 30)}`,
+      notes: {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        userId,
+      },
+    });
+  } catch (rpErr) {
+    if (!requestedOrderId && order?.id) {
+      await prisma.order.delete({ where: { id: order.id } }).catch(() => {});
+    }
+    const rpMessage =
+      rpErr?.error?.description ||
+      rpErr?.message ||
+      "Failed to create Razorpay order.";
+    throw new ApiError(502, `Razorpay gateway error: ${rpMessage}`);
+  }
+
+  await prisma.payment.upsert({
+    where: { orderId: order.id },
+    update: {
+      provider: "RAZORPAY",
+      status: "PENDING",
+      amount: order.totalAmount,
+      currency: "INR",
+      providerOrderId: rpOrder.id,
+    },
+    create: {
+      orderId: order.id,
+      provider: "RAZORPAY",
+      method: "UPI",
+      status: "PENDING",
+      amount: order.totalAmount,
+      currency: "INR",
+      providerOrderId: rpOrder.id,
+    },
+  });
+
+  return res.status(201).json({
+    success: true,
+    message: "Razorpay order created successfully.",
+    data: {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      razorpayOrderId: rpOrder.id,
+      amount: rpOrder.amount,
+      currency: rpOrder.currency,
+      keyId: process.env.RAZORPAY_KEY_ID?.trim(),
+    },
+  });
+});
+
+// POST /api/payments/razorpay/verify
+export const verifyRazorpayPayment = asyncHandler(async (req, res) => {
+  const parsed = verifyPaymentSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((i) => i.message).join(", ");
+    throw new ApiError(400, message);
+  }
+
+  const { orderId, razorpay_order_id, razorpay_payment_id, razorpay_signature, method } =
+    parsed.data;
+
+  const order = orderId
+    ? await prisma.order.findUnique({
+        where: { id: orderId },
+        include: { items: true, payment: true },
+      })
+    : await prisma.order.findFirst({
+        where: { payment: { providerOrderId: razorpay_order_id } },
+        include: { items: true, payment: true },
+      });
+
+  if (!order) {
+    throw new ApiError(404, "Order not found for payment verification.");
+  }
+
+  if (order.userId !== req.user.id) {
+    throw new ApiError(403, "You are not authorized to verify payment for this order.");
+  }
+
+  if (order.payment?.status === "PAID") {
+    return res.status(200).json({
+      success: true,
+      message: "Payment already verified and order finalized.",
+      data: { order },
+    });
+  }
+
+  if (order.payment?.providerOrderId && order.payment.providerOrderId !== razorpay_order_id) {
+    throw new ApiError(400, "Razorpay order ID does not match this order.");
+  }
+
+  const isValidSignature = verifyHmacSignature(
+    razorpay_order_id,
+    razorpay_payment_id,
+    razorpay_signature
+  );
+
+  if (!isValidSignature) {
+    throw new ApiError(400, "Payment verification failed: invalid Razorpay signature.");
+  }
+
+  const shouldDeductStock = !order.payment || order.payment.provider === "RAZORPAY";
+
+  const finalizedOrder = await prisma.$transaction(
+    async (tx) => {
+      if (shouldDeductStock) {
+        for (const item of order.items) {
+          const stockResult = await tx.product.updateMany({
+            where: {
+              id: item.productId,
+              isActive: true,
+              stock: { gte: item.quantity },
+            },
+            data: {
+              stock: { decrement: item.quantity },
+            },
+          });
+
+          if (stockResult.count === 0) {
+            throw new ApiError(
+              409,
+              `Insufficient stock to finalize product ${item.productId}.`
+            );
+          }
+        }
+      }
+
+      const updatedOrder = await tx.order.update({
+        where: { id: order.id },
+        data: {
+          status: "CONFIRMED",
+          payment: {
+            upsert: {
+              update: {
+                provider: "RAZORPAY",
+                method: mapPaymentMethod(method),
+                status: "PAID",
+                providerOrderId: razorpay_order_id,
+                transactionId: razorpay_payment_id,
+                paidAt: new Date(),
+              },
+              create: {
+                provider: "RAZORPAY",
+                method: mapPaymentMethod(method),
+                status: "PAID",
+                amount: order.totalAmount,
+                currency: "INR",
+                providerOrderId: razorpay_order_id,
+                transactionId: razorpay_payment_id,
+                paidAt: new Date(),
+              },
+            },
+          },
+        },
+        include: {
+          items: {
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  name: true,
+                  slug: true,
+                  imageUrl: true,
+                },
+              },
+            },
+          },
+          payment: true,
+        },
+      });
+
+      await tx.cartItem.deleteMany({
+        where: { userId: req.user.id },
+      });
+
+      return updatedOrder;
+    },
+    {
+      maxWait: 10000,
+      timeout: 15000,
+    }
+  );
+
+  return res.status(200).json({
+    success: true,
+    message: "Payment verified and order finalized successfully.",
+    data: { order: finalizedOrder },
+  });
+});
+
+export const createPaymentOrder = createRazorpayOrder;
+export const verifyPayment = verifyRazorpayPayment;
+
