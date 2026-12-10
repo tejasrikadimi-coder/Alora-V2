@@ -12,6 +12,7 @@ import productRoutes from "./routes/productRoutes.js";
 import wishlistRoutes from "./routes/wishlistRoutes.js";
 import errorHandler from "./middlewares/errorHandler.js";
 import inquiryRoutes from "./routes/inquiryRoutes.js";
+
 const app = express();
 
 app.use(helmet());
