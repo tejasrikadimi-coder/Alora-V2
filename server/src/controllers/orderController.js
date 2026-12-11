@@ -1,4 +1,4 @@
-import crypto from "crypto";
+import crypto from "node:crypto";
 import { prisma } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
@@ -7,6 +7,7 @@ import { notImplemented } from "./controllerHelpers.js";
 const FREE_SHIPPING_THRESHOLD = 999;
 const STANDARD_SHIPPING_FEE = 99;
 const ORDER_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const CANCELLABLE_STATUSES = ["PLACED", "CONFIRMED"];
 
 function generateOrderNumber() {
   const bytes = crypto.randomBytes(4);
@@ -115,7 +116,7 @@ function formatOrder(order) {
   };
 }
 
-// POST /api/orders (Atomic Checkout & COD Transaction Service)
+// POST /api/orders
 export const createOrder = asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const paymentMethod = String(req.body.paymentMethod || "COD").toUpperCase();
@@ -132,7 +133,6 @@ export const createOrder = asyncHandler(async (req, res) => {
     try {
       const createdOrder = await prisma.$transaction(
         async (tx) => {
-          // 1. Read user's live cart items with current product price & stock
           const cartItems = await tx.cartItem.findMany({
             where: { userId },
             orderBy: { createdAt: "asc" },
@@ -155,7 +155,6 @@ export const createOrder = asyncHandler(async (req, res) => {
             throw new ApiError(400, "Cannot place order with an empty cart.");
           }
 
-          // 2. Validate stock & atomically decrement Product.stock
           let subtotal = 0;
           const orderItemsData = [];
 
@@ -201,13 +200,11 @@ export const createOrder = asyncHandler(async (req, res) => {
             });
           }
 
-          // 3. Calculate server-side subtotal + shipping (free over ₹999)
           subtotal = Number(subtotal.toFixed(2));
           const shippingFee = subtotal > FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
           const taxAmount = 0;
           const totalAmount = Number((subtotal + shippingFee + taxAmount).toFixed(2));
 
-          // 4. Create Order, OrderItems, and COD Payment record together
           const order = await tx.order.create({
             data: {
               orderNumber,
@@ -248,7 +245,6 @@ export const createOrder = asyncHandler(async (req, res) => {
             },
           });
 
-          // 5. Clear the user's cart after order creation succeeds
           await tx.cartItem.deleteMany({
             where: { userId },
           });
@@ -277,7 +273,7 @@ export const createOrder = asyncHandler(async (req, res) => {
   }
 });
 
-// GET /api/orders (Customer order history)
+// GET /api/orders & GET /api/orders/my
 export const listOrders = asyncHandler(async (req, res) => {
   const orders = await prisma.order.findMany({
     where: { userId: req.user.id },
@@ -308,7 +304,7 @@ export const listOrders = asyncHandler(async (req, res) => {
   });
 });
 
-// GET /api/orders/:id (Lookup by UUID or ALR-XXXX orderNumber)
+// GET /api/orders/:id
 export const getOrder = asyncHandler(async (req, res) => {
   const idOrCode = req.params.id?.trim();
 
@@ -343,6 +339,119 @@ export const getOrder = asyncHandler(async (req, res) => {
     message: "Order fetched successfully",
     data: {
       order: formatOrder(order),
+    },
+  });
+});
+
+// PATCH /api/orders/:id/cancel
+export const cancelOrder = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const idOrCode = req.params.id?.trim();
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+
+  if (!idOrCode) {
+    throw new ApiError(400, "Order ID or order number is required.");
+  }
+
+  const existingOrder = await prisma.order.findFirst({
+    where: {
+      userId,
+      OR: [{ id: idOrCode }, { orderNumber: idOrCode.toUpperCase() }],
+    },
+    include: {
+      items: true,
+      payment: true,
+    },
+  });
+
+  if (!existingOrder) {
+    throw new ApiError(404, "Order not found.");
+  }
+
+  if (!CANCELLABLE_STATUSES.includes(existingOrder.status)) {
+    throw new ApiError(
+      409,
+      `Order with status "${existingOrder.status}" cannot be cancelled.`
+    );
+  }
+
+  const shouldRestoreStock =
+    !existingOrder.payment ||
+    existingOrder.payment.provider === "COD" ||
+    existingOrder.payment.status === "PAID";
+
+  const refundRequired = existingOrder.payment?.status === "PAID";
+
+  const noteParts = [existingOrder.notes].filter(Boolean);
+  if (reason) noteParts.push(`Cancelled by customer: ${reason}`);
+  if (refundRequired) noteParts.push("Refund pending (manual initiation required)");
+  const updatedNotes = noteParts.length > 0 ? noteParts.join(" | ") : null;
+
+  const cancelledOrder = await prisma.$transaction(
+    async (tx) => {
+      const claim = await tx.order.updateMany({
+        where: {
+          id: existingOrder.id,
+          userId,
+          status: { in: CANCELLABLE_STATUSES },
+        },
+        data: {
+          status: "CANCELLED",
+          notes: updatedNotes,
+        },
+      });
+
+      if (claim.count === 0) {
+        throw new ApiError(409, "Order has already been cancelled or moved past cancellation.");
+      }
+
+      if (shouldRestoreStock) {
+        for (const item of existingOrder.items) {
+          await tx.product.update({
+            where: { id: item.productId },
+            data: {
+              stock: { increment: item.quantity },
+            },
+          });
+        }
+      }
+
+      return tx.order.findUnique({
+        where: { id: existingOrder.id },
+        include: {
+          items: {
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  name: true,
+                  slug: true,
+                  imageUrl: true,
+                },
+              },
+            },
+          },
+          payment: true,
+        },
+      });
+    },
+    {
+      maxWait: 10000,
+      timeout: 15000,
+    }
+  );
+
+  return res.status(200).json({
+    success: true,
+    message: refundRequired
+      ? "Order cancelled and stock restored. Refund is pending manual initiation."
+      : shouldRestoreStock
+        ? "Order cancelled and stock restored successfully."
+        : "Order cancelled successfully.",
+    data: {
+      order: formatOrder(cancelledOrder),
+      stockRestored: shouldRestoreStock,
+      refundRequired,
     },
   });
 });
