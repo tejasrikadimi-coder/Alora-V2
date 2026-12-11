@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { prisma } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { sendOrderConfirmationEmail, sendOrderStatusUpdateEmail } from "../services/emailService.js";
 import { notImplemented } from "./controllerHelpers.js";
 
 const FREE_SHIPPING_THRESHOLD = 999;
@@ -242,6 +243,7 @@ export const createOrder = asyncHandler(async (req, res) => {
                 },
               },
               payment: true,
+              user: { select: { id: true, name: true, email: true } },
             },
           });
 
@@ -256,6 +258,8 @@ export const createOrder = asyncHandler(async (req, res) => {
           timeout: 15000,
         }
       );
+
+      sendOrderConfirmationEmail(createdOrder, createdOrder.user).catch(() => {});
 
       return res.status(201).json({
         success: true,
@@ -432,6 +436,7 @@ export const cancelOrder = asyncHandler(async (req, res) => {
             },
           },
           payment: true,
+          user: { select: { id: true, name: true, email: true } },
         },
       });
     },
@@ -440,6 +445,14 @@ export const cancelOrder = asyncHandler(async (req, res) => {
       timeout: 15000,
     }
   );
+
+  sendOrderStatusUpdateEmail(
+    cancelledOrder,
+    cancelledOrder.user,
+    existingOrder.status,
+    "CANCELLED",
+    { reason }
+  ).catch(() => {});
 
   return res.status(200).json({
     success: true,

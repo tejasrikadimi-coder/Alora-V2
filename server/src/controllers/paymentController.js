@@ -1,6 +1,7 @@
 ﻿import crypto from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../config/db.js";
+import { sendOrderConfirmationEmail } from "../services/emailService.js";
 import { getRazorpayClient } from "../config/razorpay.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
@@ -478,6 +479,16 @@ export const verifyRazorpayPayment = asyncHandler(async (req, res) => {
     }
   );
 
+  if (!result.alreadyPaid) {
+    prisma.user
+      .findUnique({
+        where: { id: req.user.id },
+        select: { id: true, name: true, email: true },
+      })
+      .then((customer) => sendOrderConfirmationEmail(result.order, customer))
+      .catch(() => {});
+  }
+
   return res.status(200).json({
     success: true,
     message: result.alreadyPaid
@@ -658,6 +669,26 @@ export const handleRazorpayWebhook = asyncHandler(async (req, res) => {
         timeout: 15000,
       }
     );
+
+    if (outcome?.action === "confirmed") {
+      prisma.order
+        .findUnique({
+          where: { id: payment.orderId },
+          include: {
+            user: { select: { id: true, name: true, email: true } },
+            items: {
+              include: {
+                product: { select: { id: true, name: true, slug: true, imageUrl: true } },
+              },
+            },
+            payment: true,
+          },
+        })
+        .then((fullOrder) =>
+          fullOrder ? sendOrderConfirmationEmail(fullOrder, fullOrder.user) : null
+        )
+        .catch(() => {});
+    }
 
     return res.status(200).json({
       received: true,
