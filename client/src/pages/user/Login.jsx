@@ -1,5 +1,192 @@
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import GoogleSignInButton from "../../components/common/GoogleSignInButton.jsx";
+import { useAuth } from "../../context/AuthContext.jsx";
+import { isNonEmpty, isValidEmail } from "../../utils/validators.js";
+
+function extractErrorMessage(error, fallback) {
+  return (
+    error?.response?.data?.error ||
+    error?.response?.data?.message ||
+    error?.message ||
+    fallback
+  );
+}
 
 export default function Login() {
-  return <section className="mx-auto max-w-md px-6 py-16"><h1 className="text-3xl font-semibold">Sign in</h1><p className="mt-4">Account sign-in will be connected when authentication endpoints are implemented.</p><Link className="mt-4 inline-block underline" to="/register">Create an account</Link></section>;
+  const { login, loginWithGoogle, isAuthenticated, isLoading, user } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const redirectTarget = useCallback(
+    (signedInUser) => {
+      const fromPath = location.state?.from?.pathname;
+      if (fromPath && fromPath !== "/login" && fromPath !== "/register") {
+        const search = location.state?.from?.search || "";
+        return `${fromPath}${search}`;
+      }
+      return signedInUser?.role === "ADMIN" ? "/admin" : "/";
+    },
+    [location.state]
+  );
+
+  useEffect(() => {
+    if (!isLoading && isAuthenticated) {
+      navigate(redirectTarget(user), { replace: true });
+    }
+  }, [isLoading, isAuthenticated, user, navigate, redirectTarget]);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!isValidEmail(trimmedEmail)) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    if (!isNonEmpty(password)) {
+      setError("Enter your password.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const signedInUser = await login({ email: trimmedEmail, password });
+      navigate(redirectTarget(signedInUser), { replace: true });
+    } catch (err) {
+      setError(extractErrorMessage(err, "Unable to sign in. Please check your credentials."));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const handleGoogleCredential = useCallback(
+    async (credential) => {
+      setError("");
+      setSubmitting(true);
+      try {
+        const signedInUser = await loginWithGoogle(credential);
+        navigate(redirectTarget(signedInUser), { replace: true });
+      } catch (err) {
+        setError(extractErrorMessage(err, "Google sign-in failed. Please try again."));
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [loginWithGoogle, navigate, redirectTarget]
+  );
+
+  return (
+    <section className="mx-auto flex min-h-[calc(100vh-140px)] max-w-md items-center px-4 py-12 sm:px-6">
+      <div className="w-full rounded-2xl border border-stone-200 bg-white p-7 shadow-xs sm:p-8">
+        <div className="mb-6 text-center">
+          <h1 className="text-2xl font-semibold tracking-tight text-[#29231f]">
+            Welcome back
+          </h1>
+          <p className="mt-1.5 text-sm text-stone-500">
+            Sign in to view your orders, wishlist, and checkout faster.
+          </p>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+          >
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <div>
+            <label
+              htmlFor="login-email"
+              className="mb-1.5 block text-sm font-medium text-stone-700"
+            >
+              Email address
+            </label>
+            <input
+              id="login-email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full rounded-lg border border-stone-300 px-3.5 py-2.5 text-sm text-[#29231f] outline-none transition-colors focus:border-amber-800 focus:ring-2 focus:ring-amber-800/15"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="login-password"
+              className="mb-1.5 block text-sm font-medium text-stone-700"
+            >
+              Password
+            </label>
+            <div className="relative">
+              <input
+                id="login-password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                className="w-full rounded-lg border border-stone-300 px-3.5 py-2.5 pr-10 text-sm text-[#29231f] outline-none transition-colors focus:border-amber-800 focus:ring-2 focus:ring-amber-800/15"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+              >
+                {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#29231f] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-amber-900 disabled:cursor-not-allowed disabled:opacity-70"
+          >
+            {submitting && <Loader2 className="size-4 animate-spin" />}
+            {submitting ? "Signing in..." : "Sign in"}
+          </button>
+        </form>
+
+        <div className="my-5 flex items-center gap-3">
+          <div className="h-px flex-1 bg-stone-200" />
+          <span className="text-xs uppercase tracking-wider text-stone-400">or</span>
+          <div className="h-px flex-1 bg-stone-200" />
+        </div>
+
+        <GoogleSignInButton
+          onCredential={handleGoogleCredential}
+          onError={(msg) => setError(msg)}
+          text="signin_with"
+        />
+
+        <p className="mt-6 text-center text-sm text-stone-600">
+          New to Alora?{" "}
+          <Link
+            to="/register"
+            state={location.state}
+            className="font-medium text-amber-900 underline underline-offset-4 hover:text-amber-700"
+          >
+            Create an account
+          </Link>
+        </p>
+      </div>
+    </section>
+  );
 }
