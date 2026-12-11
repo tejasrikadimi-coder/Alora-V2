@@ -6,12 +6,12 @@ import helmet from "helmet";
 import adminRoutes from "./routes/adminRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import cartRoutes from "./routes/cartRoutes.js";
+import inquiryRoutes from "./routes/inquiryRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
 import wishlistRoutes from "./routes/wishlistRoutes.js";
 import errorHandler from "./middlewares/errorHandler.js";
-import inquiryRoutes from "./routes/inquiryRoutes.js";
 
 const app = express();
 
@@ -20,6 +20,7 @@ app.use(cors({
   origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
   credentials: true,
 }));
+app.use("/api/payments/webhook", express.raw({ type: "application/json", limit: "1mb" }));
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 app.use("/api", rateLimit({ windowMs: 15 * 60 * 1000, limit: 300 }));
@@ -32,7 +33,8 @@ app.use("/api/wishlist", wishlistRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/inquiries", inquiryRoutes);
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorHandler);
-app.use("/api/inquiries", inquiryRoutes);
+
 export default app;
