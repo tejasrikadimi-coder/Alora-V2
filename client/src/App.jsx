@@ -42,11 +42,15 @@ export default function App() {
                     <Route path="/legal" element={<Legal />} />
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
-                    <Route path="/profile" element={<Profile />} />
                     <Route path="/cart" element={<Cart />} />
                     <Route path="/wishlist" element={<Wishlist />} />
-                    <Route path="/checkout" element={<Checkout />} />
-                    <Route path="/orders" element={<MyOrders />} />
+
+                    <Route element={<ProtectedRoute />}>
+                      <Route path="/profile" element={<Profile />} />
+                      <Route path="/checkout" element={<Checkout />} />
+                      <Route path="/orders" element={<MyOrders />} />
+                    </Route>
+
                     <Route element={<ProtectedRoute adminOnly />}>
                       <Route path="/admin" element={<AdminDashboard />} />
                       <Route path="/admin/products" element={<ManageProducts />} />
