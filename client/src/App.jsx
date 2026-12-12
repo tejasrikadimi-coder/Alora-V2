@@ -40,6 +40,8 @@ export default function App() {
                     <Route path="/about" element={<About />} />
                     <Route path="/contact" element={<Contact />} />
                     <Route path="/legal" element={<Legal />} />
+                    <Route path="/terms" element={<Legal defaultTab="terms" />} />
+                    <Route path="/privacy" element={<Legal defaultTab="privacy" />} />
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
                     <Route path="/cart" element={<Cart />} />
