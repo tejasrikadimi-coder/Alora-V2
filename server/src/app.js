@@ -10,6 +10,8 @@ import inquiryRoutes from "./routes/inquiryRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
+import addressRoutes from "./routes/addressRoutes.js";
+import userRoutes from "./routes/userRoutes.js";
 import wishlistRoutes from "./routes/wishlistRoutes.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
@@ -34,6 +36,8 @@ app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/inquiries", inquiryRoutes);
+app.use("/api/users", userRoutes);
+app.use("/api/addresses", addressRoutes);
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorHandler);
 
