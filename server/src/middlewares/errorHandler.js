@@ -1,7 +1,23 @@
 export default function errorHandler(error, _req, res, _next) {
-  const statusCode = Number.isInteger(error.statusCode) ? error.statusCode : 500;
-  if (statusCode >= 500) console.error(error);
+  let statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+  let message = error?.message || "Internal server error";
+
+  if (error?.code === "P2002") {
+    statusCode = 409;
+    message = "A record with this value already exists.";
+  } else if (error?.code === "P2025") {
+    statusCode = 404;
+    message = "Requested record was not found.";
+  }
+
+  if (statusCode >= 500) {
+    console.error(error);
+    message = "Internal server error";
+  }
+
   res.status(statusCode).json({
-    error: statusCode >= 500 ? "Internal server error" : error.message,
+    success: false,
+    error: message,
+    message,
   });
 }
