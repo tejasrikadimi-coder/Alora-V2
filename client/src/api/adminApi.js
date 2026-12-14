@@ -5,8 +5,11 @@ export const getAdminStats = () => axiosInstance.get("/admin/stats");
 export const getAdminOrders = (params = {}) =>
   axiosInstance.get("/admin/orders", { params });
 
+export const getAdminOrder = (id) =>
+  axiosInstance.get(`/admin/orders/${encodeURIComponent(id)}`);
+
 export const updateAdminOrderStatus = (id, payload) =>
-  axiosInstance.patch(`/admin/orders/${id}/status`, payload);
+  axiosInstance.patch(`/admin/orders/${encodeURIComponent(id)}/status`, payload);
 
 export const createProduct = (formDataOrPayload) =>
   axiosInstance.post("/products", formDataOrPayload);
