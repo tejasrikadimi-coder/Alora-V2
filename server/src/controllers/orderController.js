@@ -74,7 +74,35 @@ function extractShippingDetails(body) {
   };
 }
 
-function formatOrder(order) {
+async function fetchUserReviewMap(userId, orders) {
+  const productIds = [
+    ...new Set(
+      orders
+        .flatMap((order) => (order.items || []).map((item) => item.productId))
+        .filter(Boolean)
+    ),
+  ];
+
+  if (productIds.length === 0) return new Map();
+
+  const reviews = await prisma.review.findMany({
+    where: {
+      userId,
+      productId: { in: productIds },
+    },
+    select: {
+      id: true,
+      productId: true,
+      rating: true,
+      comment: true,
+      createdAt: true,
+    },
+  });
+
+  return new Map(reviews.map((review) => [review.productId, review]));
+}
+
+function formatOrder(order, reviewMap = new Map()) {
   return {
     id: order.id,
     orderNumber: order.orderNumber,
@@ -100,6 +128,7 @@ function formatOrder(order) {
       unitPrice: Number(item.unitPrice),
       totalPrice: Number(item.totalPrice),
       product: item.product || null,
+      userReview: reviewMap.get(item.productId) || null,
     })),
     payment: order.payment
       ? {
@@ -299,11 +328,13 @@ export const listOrders = asyncHandler(async (req, res) => {
     },
   });
 
+  const reviewMap = await fetchUserReviewMap(req.user.id, orders);
+
   res.status(200).json({
     success: true,
     message: "Orders fetched successfully",
     data: {
-      orders: orders.map(formatOrder),
+      orders: orders.map((order) => formatOrder(order, reviewMap)),
     },
   });
 });
@@ -338,11 +369,13 @@ export const getOrder = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Order not found.");
   }
 
+  const reviewMap = await fetchUserReviewMap(req.user.id, [order]);
+
   res.status(200).json({
     success: true,
     message: "Order fetched successfully",
     data: {
-      order: formatOrder(order),
+      order: formatOrder(order, reviewMap),
     },
   });
 });
