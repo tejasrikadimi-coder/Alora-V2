@@ -271,6 +271,7 @@ export const createProductReview = async (req, res, next) => {
         userId: req.user.id,
         rating: parsed.data.rating,
         comment: parsed.data.comment ?? null,
+        isVerifiedPurchase: true,
       },
       include: {
         user: {
