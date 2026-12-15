@@ -63,6 +63,11 @@ export function WishlistProvider({ children }) {
   const [items, setItems] = useState(() => readGuestWishlist());
   const [isLoading, setIsLoading] = useState(false);
 
+  const fetchServerWishlist = useCallback(async () => {
+    const response = await axiosInstance.get("/wishlist");
+    return normalizeServerWishlist(response.data?.data ?? response.data);
+  }, []);
+
   const refreshWishlist = useCallback(async () => {
     if (!isAuthenticated) {
       setItems(readGuestWishlist());
@@ -71,23 +76,67 @@ export function WishlistProvider({ children }) {
 
     setIsLoading(true);
     try {
-      const response = await axiosInstance.get("/wishlist");
-      setItems(normalizeServerWishlist(response.data?.data ?? response.data));
+      setItems(await fetchServerWishlist());
     } catch {
       setItems([]);
     } finally {
       setIsLoading(false);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, fetchServerWishlist]);
 
   useEffect(() => {
     if (authLoading) return;
-    if (isAuthenticated) {
-      refreshWishlist();
-    } else {
+
+    if (!isAuthenticated) {
       setItems(readGuestWishlist());
+      return undefined;
     }
-  }, [isAuthenticated, authLoading, refreshWishlist]);
+
+    let cancelled = false;
+
+    async function hydrateAuthenticatedWishlist() {
+      const guestItems = readGuestWishlist();
+      setIsLoading(true);
+
+      try {
+        const serverItems = await fetchServerWishlist();
+        if (guestItems.length === 0) {
+          if (!cancelled) setItems(serverItems);
+          return;
+        }
+
+        const serverIds = new Set(
+          serverItems.map((item) => item.productId || item.id)
+        );
+        const missingItems = guestItems.filter((item) => {
+          const productId = item.productId || item.id || item.product?.id;
+          return productId && !serverIds.has(productId);
+        });
+
+        await Promise.all(
+          missingItems.map((item) => {
+            const productId = item.productId || item.id || item.product?.id;
+            return axiosInstance.post(`/wishlist/toggle/${productId}`);
+          })
+        );
+
+        const syncedItems = await fetchServerWishlist();
+        if (!cancelled) {
+          writeGuestWishlist([]);
+          setItems(syncedItems);
+        }
+      } catch {
+        if (!cancelled) setItems(guestItems);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    }
+
+    hydrateAuthenticatedWishlist();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, authLoading, fetchServerWishlist]);
 
   const toggleItem = useCallback(
     async (item) => {

@@ -63,6 +63,15 @@ const EMPTY_FORM = {
   isDefault: false,
 };
 
+const FIELD_LIMITS = {
+  fullName: 100,
+  addressLine1: 200,
+  addressLine2: 200,
+  landmark: 120,
+  city: 80,
+  state: 80,
+};
+
 export default function AddressModal({
   open,
   onClose,
@@ -170,19 +179,35 @@ export default function AddressModal({
     const normalizedPhone = normalizePhone(form.phone);
     const cleanedPin = form.postalCode.replace(/\D/g, "");
 
-    if (form.fullName.trim().length < 2) {
+    const fullNameLength = form.fullName.trim().length;
+    const addressLine1Length = form.addressLine1.trim().length;
+    const addressLine2Length = form.addressLine2.trim().length;
+    const landmarkLength = form.landmark.trim().length;
+    const cityLength = form.city.trim().length;
+    const stateLength = form.state.trim().length;
+
+    if (fullNameLength < 2 || fullNameLength > FIELD_LIMITS.fullName) {
       next.fullName = "Please enter the recipient's full name.";
     }
     if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
       next.phone = "Enter a valid 10-digit Indian mobile number.";
     }
-    if (form.addressLine1.trim().length < 4) {
+    if (
+      addressLine1Length < 4 ||
+      addressLine1Length > FIELD_LIMITS.addressLine1
+    ) {
       next.addressLine1 = "Please enter house/flat number, building, or street.";
     }
-    if (form.city.trim().length < 2) {
+    if (addressLine2Length > FIELD_LIMITS.addressLine2) {
+      next.addressLine2 = "Address line 2 is too long.";
+    }
+    if (landmarkLength > FIELD_LIMITS.landmark) {
+      next.landmark = "Landmark is too long.";
+    }
+    if (cityLength < 2 || cityLength > FIELD_LIMITS.city) {
       next.city = "Please enter a valid city or town.";
     }
-    if (!form.state.trim()) {
+    if (stateLength < 2 || stateLength > FIELD_LIMITS.state) {
       next.state = "Please select a state or union territory.";
     }
     if (!/^[1-9]\d{5}$/.test(cleanedPin)) {
@@ -320,6 +345,7 @@ export default function AddressModal({
               <input
                 id="addr-fullName"
                 type="text"
+                maxLength={FIELD_LIMITS.fullName}
                 value={form.fullName}
                 onChange={handleChange("fullName")}
                 placeholder="e.g., Priya Sharma"
@@ -374,6 +400,7 @@ export default function AddressModal({
               <input
                 id="addr-line1"
                 type="text"
+                maxLength={FIELD_LIMITS.addressLine1}
                 value={form.addressLine1}
                 onChange={handleChange("addressLine1")}
                 placeholder="e.g., Flat 302, Lotus Residency, Jubilee Hills"
@@ -397,11 +424,15 @@ export default function AddressModal({
               <input
                 id="addr-line2"
                 type="text"
+                maxLength={FIELD_LIMITS.addressLine2}
                 value={form.addressLine2}
                 onChange={handleChange("addressLine2")}
                 placeholder="e.g., Road No. 36"
                 className="mt-1.5 w-full rounded-xl border border-champagne bg-white px-4 py-2.5 text-sm text-espresso placeholder:text-taupe/60 focus:border-gold-dark focus:outline-none"
               />
+              {errors.addressLine2 && (
+                <p className="mt-1 text-xs text-red-700">{errors.addressLine2}</p>
+              )}
             </div>
 
             {/* Landmark */}
@@ -415,11 +446,15 @@ export default function AddressModal({
               <input
                 id="addr-landmark"
                 type="text"
+                maxLength={FIELD_LIMITS.landmark}
                 value={form.landmark}
                 onChange={handleChange("landmark")}
                 placeholder="e.g., Near Metro Station"
                 className="mt-1.5 w-full rounded-xl border border-champagne bg-white px-4 py-2.5 text-sm text-espresso placeholder:text-taupe/60 focus:border-gold-dark focus:outline-none"
               />
+              {errors.landmark && (
+                <p className="mt-1 text-xs text-red-700">{errors.landmark}</p>
+              )}
             </div>
 
             {/* City */}
@@ -433,6 +468,7 @@ export default function AddressModal({
               <input
                 id="addr-city"
                 type="text"
+                maxLength={FIELD_LIMITS.city}
                 value={form.city}
                 onChange={handleChange("city")}
                 placeholder="e.g., Hyderabad"

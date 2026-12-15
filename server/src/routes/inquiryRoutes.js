@@ -10,7 +10,9 @@ const attachOptionalUser = (req, _res, next) => {
   if (authHeader?.startsWith("Bearer ")) {
     const token = authHeader.slice(7);
     try {
-      const decoded = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+      const accessSecret =
+        process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET;
+      const decoded = jwt.verify(token, accessSecret);
       req.user = {
         id: decoded.sub || decoded.id || decoded.userId,
         role: decoded.role,
