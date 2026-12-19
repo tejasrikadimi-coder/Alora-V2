@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { getProfile, updateProfile } from "../controllers/userController.js";
 import { z } from "zod";
 import {
   createAddress,
@@ -13,6 +14,11 @@ import verifyToken from "../middlewares/verifyToken.js";
 
 const router = Router();
 
+router.use(verifyToken);
+
+router.get("/profile", getProfile);
+router.patch("/profile", updateProfile);
+router.put("/profile", updateProfile);
 const createAddressSchema = z.object({
   label: z.string().trim().min(1, "Label cannot be empty.").max(30).optional(),
   fullName: z.string().trim().min(2, "Full name is required.").max(100),

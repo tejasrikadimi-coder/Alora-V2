@@ -10,11 +10,14 @@ import {
 } from "../utils/jwt.js";
 
 const REFRESH_COOKIE_NAME = "refreshToken";
+const isProduction = process.env.NODE_ENV === "production";
+const COOKIE_SAME_SITE = process.env.COOKIE_SAME_SITE || (isProduction ? "none" : "lax");
+
 
 const refreshCookieOptions = {
   httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax",
+  secure: isProduction,
+  sameSite: COOKIE_SAME_SITE,
   maxAge: 7 * 24 * 60 * 60 * 1000,
   path: "/",
 };
@@ -57,6 +60,7 @@ export const register = asyncHandler(async (req, res) => {
       id: true,
       name: true,
       email: true,
+      phone: true,
       role: true,
       createdAt: true,
     },
@@ -100,6 +104,7 @@ export const login = asyncHandler(async (req, res) => {
     id: userRecord.id,
     name: userRecord.name,
     email: userRecord.email,
+    phone: userRecord.phone ?? null,
     role: userRecord.role,
     createdAt: userRecord.createdAt,
   };
@@ -139,6 +144,7 @@ export const refresh = asyncHandler(async (req, res) => {
       id: true,
       name: true,
       email: true,
+      phone: true,
       role: true,
       createdAt: true,
     },
@@ -167,8 +173,8 @@ export const refresh = asyncHandler(async (req, res) => {
 export const logout = asyncHandler(async (_req, res) => {
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: isProduction,
+    sameSite: COOKIE_SAME_SITE,
     path: "/",
   });
   res.clearCookie("token");
@@ -187,6 +193,7 @@ export const getCurrentUser = asyncHandler(async (req, res) => {
       id: true,
       name: true,
       email: true,
+      phone: true,
       role: true,
       createdAt: true,
     },
