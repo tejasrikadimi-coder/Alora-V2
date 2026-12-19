@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import axiosInstance from "../api/axiosInstance.js";
@@ -59,9 +60,10 @@ function normalizeServerWishlist(payload) {
 }
 
 export function WishlistProvider({ children }) {
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { isAuthenticated, isLoading: authLoading, user } = useAuth();
   const [items, setItems] = useState(() => readGuestWishlist());
   const [isLoading, setIsLoading] = useState(false);
+  const guestWishlistSyncRef = useRef(null);
 
   const refreshWishlist = useCallback(async () => {
     if (!isAuthenticated) {
@@ -82,12 +84,63 @@ export function WishlistProvider({ children }) {
 
   useEffect(() => {
     if (authLoading) return;
-    if (isAuthenticated) {
-      refreshWishlist();
-    } else {
+
+    if (!isAuthenticated) {
       setItems(readGuestWishlist());
+      guestWishlistSyncRef.current = null;
+      return;
     }
-  }, [isAuthenticated, authLoading, refreshWishlist]);
+
+    let active = true;
+    setIsLoading(true);
+
+    const syncGuestWishlist = async () => {
+      const guestItems = readGuestWishlist();
+      let response = await axiosInstance.get("/wishlist");
+      const serverItems = normalizeServerWishlist(
+        response.data?.data ?? response.data
+      );
+      const serverProductIds = new Set(
+        serverItems.map((item) => item.productId || item.id)
+      );
+
+      for (const item of guestItems) {
+        const productId = item.productId || item.id || item.product?.id;
+        if (!productId || serverProductIds.has(productId)) continue;
+        await axiosInstance.post(`/wishlist/toggle/${productId}`);
+        serverProductIds.add(productId);
+      }
+
+      if (guestItems.length > 0) {
+        writeGuestWishlist([]);
+        response = await axiosInstance.get("/wishlist");
+      }
+
+      return normalizeServerWishlist(response.data?.data ?? response.data);
+    };
+
+    const syncTask = guestWishlistSyncRef.current || syncGuestWishlist();
+    guestWishlistSyncRef.current = syncTask;
+
+    syncTask
+      .then((serverItems) => {
+        if (active) setItems(serverItems);
+      })
+      .catch((error) => {
+        console.error("Failed to sync wishlist after sign-in.", error);
+        if (active) setItems(readGuestWishlist());
+      })
+      .finally(() => {
+        if (guestWishlistSyncRef.current === syncTask) {
+          guestWishlistSyncRef.current = null;
+        }
+        if (active) setIsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, authLoading, user?.id]);
 
   const toggleItem = useCallback(
     async (item) => {

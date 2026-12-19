@@ -22,6 +22,13 @@ const refreshCookieOptions = {
   path: "/",
 };
 
+const clearCookieOptions = {
+  httpOnly: true,
+  secure: isProduction,
+  sameSite: COOKIE_SAME_SITE,
+  path: "/",
+};
+
 function buildTokenPayload(user) {
   return {
     id: user.id,
@@ -171,13 +178,8 @@ export const refresh = asyncHandler(async (req, res) => {
 });
 
 export const logout = asyncHandler(async (_req, res) => {
-  res.clearCookie(REFRESH_COOKIE_NAME, {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: COOKIE_SAME_SITE,
-    path: "/",
-  });
-  res.clearCookie("token");
+  res.clearCookie(REFRESH_COOKIE_NAME, clearCookieOptions);
+  res.clearCookie("token", clearCookieOptions);
 
   res.status(200).json({
     success: true,
@@ -209,7 +211,7 @@ export const getCurrentUser = asyncHandler(async (req, res) => {
     data: { user },
   });
 });
-export const googleAuth = asyncHandler(async (req, res) => {
+export const googleLogin = asyncHandler(async (req, res) => {
   const idToken = req.body?.idToken || req.body?.credential;
 
   if (!idToken) {

@@ -5,7 +5,7 @@ services:
     rootDir: server
     plan: free
     region: singapore
-    buildCommand: npm install && npx prisma generate
+    buildCommand: npm install --include=dev && npx prisma generate
     startCommand: npm start
     healthCheckPath: /api/health
     autoDeploy: true
